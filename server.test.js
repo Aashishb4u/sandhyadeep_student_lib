@@ -61,8 +61,8 @@ test('roles, course access, uploads and downloads', async t => {
   // A second, newly created student has no access to other courses.
   const other = await (await call('/api/courses', teacher, 'POST', { name: 'Hair', date: '2027-02-01' })).json();
   assert.equal((await call(`/api/courses/${other.id}/students`, teacher, 'POST',
-    { name: 'Asha', username: 'asha', password: 'password123' })).status, 201);
-  const asha = (await login('asha', 'password123', 'student')).cookie;
+    { name: 'Asha', username: '9000000001', password: 'password123' })).status, 201);
+  const asha = (await login('9000000001', 'password123', 'student')).cookie;
   assert.deepEqual((await (await call('/api/courses', asha)).json()).map(c => c.name), ['Hair']);
   assert.equal((await call(download, asha)).status, 404);
 
@@ -70,6 +70,49 @@ test('roles, course access, uploads and downloads', async t => {
   assert.equal((await call(download, student)).status, 404);
   await call(`/api/courses/${id}`, teacher, 'DELETE');
   assert.equal(fs.readdirSync(path.join(dir, 'uploads')).length, 0);
+
+  // New usernames must be 10 digit mobile numbers.
+  const add = body => call(`/api/courses/${other.id}/students`, teacher, 'POST', body);
+  assert.equal((await add({ name: 'N', username: 'nisha', password: 'password123' })).status, 400);
+
+  // Bulk add: bad and duplicate lines are skipped, and no password is ever echoed.
+  const bulk = await call(`/api/courses/${other.id}/students/bulk`, teacher, 'POST', { lines: [
+    'Meena, 9000000002, secret,with,commas', '', 'Dup, 9000000001, hiddenpass1', 'Short, 9000000003, tiny',
+    'Swapped, hiddenpass2, 9000000004', 'broken hiddenpass3', 'Meena again, 9000000002, hiddenpass4',
+  ].join('\r\n') });
+  const report = await bulk.text();
+  assert.equal(JSON.parse(report).added, 1);
+  assert.deepEqual(JSON.parse(report).skipped.map(s => [s.line, s.username]),
+    [[3, '9000000001'], [4, '9000000003'], [5, null], [6, null], [7, '9000000002']]);
+  assert.doesNotMatch(report, /hiddenpass|tiny|secret/);
+  const meena = (await login('9000000002', 'secret,with,commas', 'student')).cookie;
+
+  // Edit: an old non-mobile username survives, a changed one must be a mobile, a new password signs out.
+  const list = async () => (await call('/api/students', teacher)).json();
+  const find = async username => (await list()).find(s => s.username === username);
+  const m = await find('9000000002');
+  assert.deepEqual(m.courses.map(c => [c.name, c.date]), [['Hair', '2027-02-01']]);
+  const edit = (sid, body) => call(`/api/students/${sid}`, teacher, 'PATCH', body);
+  assert.equal((await edit(demo.id, { name: 'Renamed', username: demo.username, password: '' })).status, 200);
+  assert.equal((await login(demo.username, 'student123', 'student')).status, 200);
+  assert.equal((await edit(m.id, { name: 'M', username: 'meena' })).status, 400);
+  assert.equal((await edit(m.id, { name: 'M', username: '9000000001' })).status, 409);
+  assert.equal((await edit(m.id, { name: 'M', username: '9000000005', password: 'short' })).status, 400);
+  assert.equal((await call('/api/me', meena)).status, 200);
+  assert.equal((await edit(m.id, { name: 'M', username: '9000000005', password: 'newpassword1' })).status, 200);
+  assert.equal((await call('/api/me', meena)).status, 401);
+  assert.equal((await login('9000000005', 'newpassword1', 'student')).status, 200);
+
+  // Delete: teacher only, students only, ends the session, keeps the course.
+  assert.equal((await call(`/api/students/${m.id}`, asha, 'DELETE')).status, 403);
+  assert.equal((await call(`/api/students/${m.id}`, null, 'DELETE')).status, 401);
+  const teacherId = 1;
+  assert.equal((await call(`/api/students/${teacherId}`, teacher, 'DELETE')).status, 404);
+  const a2 = await find('9000000001');
+  assert.equal((await call(`/api/students/${a2.id}`, teacher, 'DELETE')).status, 200);
+  assert.equal((await call('/api/me', asha)).status, 401);
+  assert.equal(await find('9000000001'), undefined);
+  assert.equal((await call(`/api/courses/${other.id}`, teacher)).status, 200);
 
   await call('/api/logout', student, 'POST');
   assert.equal((await call('/api/me', student)).status, 401);

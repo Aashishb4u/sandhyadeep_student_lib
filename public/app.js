@@ -23,7 +23,22 @@ async function api(url, method = 'GET', body) {
 }
 
 const logo = () => h('img', { src: LOGO, alt: 'Sandhyadeep', className: 'logo' });
-const field = (label, props) => h('label', {}, label, h('input', { required: true, ...props }));
+let fieldIds = 0;
+function field(label, props) {
+  const input = h('input', { required: true, ...props });
+  if (input.type !== 'password') return h('label', {}, label, input);
+  input.id = `field-${++fieldIds}`;
+  const eye = h('button', { type: 'button', className: 'secondary eye', textContent: '👁', title: 'Show password', ariaLabel: 'Show password' });
+  eye.onclick = () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.textContent = show ? '🙈' : '👁';
+    eye.title = eye.ariaLabel = show ? 'Hide password' : 'Show password';
+  };
+  return h('div', { className: 'field' }, h('label', { htmlFor: input.id }, label), h('span', { className: 'password' }, input, eye));
+}
+const MOBILE_HINT = { inputMode: 'numeric', autocomplete: 'off', title: '10 digit mobile number' };
+const FORGOT_URL = `https://wa.me/919422086335?text=${encodeURIComponent('नमस्कार, मी माझा पासवर्ड विसरले आहे / माझं लॉगिन उघडत नाही. मला नवीन पासवर्ड हवा आहे.')}`;
 const formatDate = d => new Date(`${d}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 const empty = message => h('p', { className: 'empty' }, message);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -84,7 +99,9 @@ function loginView() {
       field('Email or username', { name: 'username', autocomplete: 'username' }),
       field('Password', { name: 'password', type: 'password', autocomplete: 'current-password' }),
       h('button', { className: 'wide' }, 'Sign in'),
-    )));
+    ),
+    h('p', { className: 'forgot' }, h('a', { className: 'button secondary wide', href: FORGOT_URL, target: '_blank', rel: 'noopener' },
+      'Password विसरलात? WhatsApp वर कळवा'))));
 }
 
 async function studentView() {
@@ -97,6 +114,48 @@ async function studentView() {
       fileList(c.resources, false),
     ))) : empty('No courses have been assigned to you yet.'),
   ];
+}
+
+// One student row with Edit and Delete; `details` go under the name, `extra` buttons beside them.
+function studentItem(s, details, ...extra) {
+  const editor = form(async data => {
+    await api(`/api/students/${s.id}`, 'PATCH', Object.fromEntries(data));
+    await render();
+  }, h('div', { className: 'row' },
+    field('Student name', { name: 'name', value: s.name, maxLength: 120 }),
+    field('Username (mobile number)', { ...MOBILE_HINT, name: 'username', value: s.username, maxLength: 120 }),
+    field('New password (blank = no change)', { name: 'password', type: 'password', required: false, minLength: 8, autocomplete: 'new-password' }),
+    h('button', {}, 'Save')));
+  editor.className = 'editor';
+  editor.hidden = true;
+  const edit = h('button', { type: 'button', className: 'secondary', textContent: 'Edit', ariaExpanded: 'false' });
+  edit.onclick = () => {
+    editor.hidden = !editor.hidden;
+    edit.ariaExpanded = String(!editor.hidden);
+  };
+  return h('li', {},
+    h('span', {}, `${s.name} (${s.username})`, details),
+    h('span', { className: 'actions' }, edit, ...extra,
+      removeButton('Delete student', `Delete student ${s.name} (${s.username})? Their login and course access will be removed. This cannot be undone.`,
+        () => api(`/api/students/${s.id}`, 'DELETE'))),
+    editor);
+}
+
+let studentQuery = ''; // kept across re-renders so a search survives Edit or Delete
+function studentSection(students) {
+  const results = h('div');
+  const search = h('input', { type: 'search', inputMode: 'numeric', value: studentQuery, placeholder: 'Type a mobile number' });
+  const show = () => {
+    studentQuery = search.value;
+    const q = studentQuery.trim().toLowerCase();
+    const found = students.filter(s => s.username.toLowerCase().includes(q));
+    results.replaceChildren(found.length ? h('ul', { className: 'list' }, found.map(s => studentItem(s,
+      h('span', { className: 'meta enrolled' }, s.courses.length
+        ? s.courses.map(c => badge(`${c.name} · ${formatDate(c.date)}`)) : badge('No course'))))) : empty('No student found.'));
+  };
+  search.oninput = show;
+  show();
+  return h('section', { className: 'card' }, h('h2', {}, 'Students'), h('label', {}, 'Search by mobile number', search), results);
 }
 
 async function teacherHome() {
@@ -118,6 +177,7 @@ async function teacherHome() {
       h('p', { className: 'meta' }, badge(formatDate(c.date)), badge(plural(c.resources.length, 'PDF'))),
       h('a', { className: 'button', href: `#course-${c.id}`, ariaLabel: `Manage ${c.name}` }, 'Manage'),
     ))) : empty('No courses yet. Create the first one above.'),
+    studentSection(students),
   ];
 }
 
@@ -147,8 +207,7 @@ async function teacherCourse(id) {
       fileList(course.resources, true)),
 
     h('section', { className: 'card' }, h('h2', {}, 'Students with access'),
-      course.students.length ? h('ul', { className: 'list' }, course.students.map(s => h('li', {},
-        h('span', {}, `${s.name} (${s.username})`),
+      course.students.length ? h('ul', { className: 'list' }, course.students.map(s => studentItem(s, null,
         removeButton('Remove access', `Remove ${s.name} from this course?`,
           () => api(`/api/courses/${id}/students/${s.id}`, 'DELETE')),
       ))) : empty('No students added yet.'),
@@ -160,9 +219,19 @@ async function teacherCourse(id) {
       h('h3', {}, 'New student'),
       form(data => addStudent(Object.fromEntries(data)), h('div', { className: 'row' },
         field('Student name', { name: 'name', maxLength: 120 }),
-        field('Username', { name: 'username', maxLength: 120, autocomplete: 'off' }),
+        field('Username (10 digit mobile)', { ...MOBILE_HINT, name: 'username', pattern: '\\s*[0-9]{10}\\s*' }),
         field('Password (min 8)', { name: 'password', type: 'password', minLength: 8, autocomplete: 'new-password' }),
-        h('button', {}, 'Create & add')))),
+        h('button', {}, 'Create & add'))),
+      h('h3', {}, 'Add many students'),
+      form(async data => {
+        const { added, skipped } = await api(`/api/courses/${id}/students/bulk`, 'POST', Object.fromEntries(data));
+        await render();
+        alert([`${plural(added, 'student')} added.`, skipped.length ? `${plural(skipped.length, 'line')} skipped:` : '',
+          ...skipped.map(s => `Line ${s.line}${s.username ? ` (${s.username})` : ''}: ${s.reason}`)].filter(Boolean).join('\n'));
+      },
+        h('label', {}, 'One per line: name, mobile number, password', h('textarea', {
+          name: 'lines', rows: 6, required: true, spellcheck: false, autocomplete: 'off', placeholder: 'Asha Patil, 9000000000, password123' })),
+        h('button', {}, 'Create all & add'))),
 
     removeButton('Delete course', `Delete "${course.name}" and all its PDFs? This cannot be undone.`, async () => {
       await api(`/api/courses/${id}`, 'DELETE');

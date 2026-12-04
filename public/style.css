@@ -56,7 +56,7 @@ main { max-width: 992px; margin: 0 auto; padding: 1.75rem 1rem 3.5rem; }
 .empty { border: 1px dashed var(--line); border-radius: 12px; background: var(--white); padding: 1.25rem; text-align: center; margin: .75rem 0; }
 
 label { display: block; font-weight: 600; font-size: .9rem; margin-bottom: .75rem; }
-input, select { display: block; width: 100%; min-width: 0; min-height: 46px; font: inherit; font-size: 1rem; font-weight: 400; padding: .55rem .8rem; margin-top: .3rem;
+input, select, textarea { display: block; width: 100%; min-width: 0; min-height: 46px; font: inherit; font-size: 1rem; font-weight: 400; padding: .55rem .8rem; margin-top: .3rem;
   border: 1px solid #d8d0d3; border-radius: 10px; background: var(--white); color: var(--heading); box-shadow: inset 0 1px 2px rgb(55 59 77 / .05); }
 input[type="file"] { padding: .45rem; border-style: dashed; }
 input::file-selector-button { font: inherit; font-weight: 600; margin-right: .6rem; padding: .2rem .7rem; border: 0; border-radius: 6px; background: var(--panel); color: var(--nav); cursor: pointer; }
@@ -78,7 +78,18 @@ button:disabled { opacity: .6; cursor: wait; }
 .roles label:has(:focus-visible) { outline: 3px solid var(--nav); }
 
 .row { display: flex; gap: .875rem; flex-wrap: wrap; align-items: flex-end; margin-top: .75rem; }
-.row > label { flex: 1 1 180px; min-width: 0; margin: 0; }
+.row > label, .row > .field { flex: 1 1 180px; min-width: 0; margin: 0; }
+textarea { resize: vertical; }
+.field { margin-bottom: .75rem; }
+.field > label { margin: 0; }
+.password { display: flex; gap: .4rem; align-items: stretch; margin-top: .3rem; }
+.password input { flex: 1; margin: 0; }
+.eye { flex: none; min-width: 48px; padding: 0; font-size: 1.15rem; }
+.forgot { margin: 0; padding: 0 1.75rem 1.5rem; }
+.forgot .button { text-transform: none; letter-spacing: 0; text-align: center; }
+.editor { flex-basis: 100%; }
+.enrolled { margin: .35rem 0 0; font-weight: 400; }
+.enrolled .badge { margin-right: .35rem; }
 .list { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .625rem; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; padding: .75rem .875rem; border: 1px solid var(--line); border-radius: 12px; background: var(--white); box-shadow: var(--shadow-sm); }
 .list li > span:first-child { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: var(--heading); }
@@ -102,7 +113,8 @@ h2 + form + h3, .card h3:not(:first-child) { margin-top: 1.5rem; }
   .stats div { padding: .6rem .7rem; justify-content: flex-end; }
   .stats dt { font-size: .75rem; line-height: 1.3; }
   .row { flex-direction: column; align-items: stretch; }
-  .row > label { flex: none; }
+  .row > label, .row > .field { flex: none; }
+  .forgot { padding: 0 1.1rem 1.25rem; }
   .row > button, .course > .button { width: 100%; }
   .list li { flex-direction: column; align-items: stretch; }
   .list li > span:first-child { flex: none; }
