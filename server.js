@@ -2,6 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = process.env.PORT ?? 3000;
@@ -9,7 +10,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const PROD = process.env.NODE_ENV === 'production';
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const UPLOADS = path.join(DATA, 'uploads');
-const MAX_PDF = 20 * 1024 * 1024;
+const MAX_PDF = 100 * 1024 * 1024;
 const SESSION_MS = 8 * 60 * 60 * 1000;
 
 fs.mkdirSync(UPLOADS, { recursive: true });
@@ -81,6 +82,27 @@ async function readBody(req, limit) {
   }
   if (size > limit) fail(413, 'File or request is too large.');
   return Buffer.concat(chunks);
+}
+// Writes the request body to disk chunk by chunk, so large PDFs are never held in memory.
+async function saveUpload(req, target) {
+  const out = await fs.promises.open(target, 'w');
+  let size = 0;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size <= MAX_PDF) await out.writeFile(chunk); // keep draining so the client receives the error
+    }
+  } finally {
+    await out.close();
+  }
+  if (size > MAX_PDF) fail(413, 'File or request is too large.');
+}
+function isPdf(file) {
+  const head = Buffer.alloc(5);
+  const fd = fs.openSync(file, 'r');
+  fs.readSync(fd, head, 0, 5, 0);
+  fs.closeSync(fd);
+  return head.toString() === '%PDF-';
 }
 async function readJson(req) {
   try {
@@ -156,13 +178,18 @@ const routes = [
 
   // One PDF per request, raw body; the browser sends several in sequence.
   ['POST', /^\/api\/courses\/(\d+)\/resources$/, 'teacher', async ({ req, res, id, url }) => {
-    const body = await readBody(req, MAX_PDF);
-    course(id);
-    const name = text(url.searchParams.get('name'), 'File name');
-    if (!/\.pdf$/i.test(name) || body.subarray(0, 5).toString() !== '%PDF-') fail(400, `${name} is not a PDF.`);
     const file = `${crypto.randomUUID()}.pdf`;
-    fs.writeFileSync(path.join(UPLOADS, file), body);
-    run('INSERT INTO resources (course_id, name, file) VALUES (?,?,?)', id, name, file);
+    const target = path.join(UPLOADS, file);
+    try {
+      await saveUpload(req, target);
+      course(id);
+      const name = text(url.searchParams.get('name'), 'File name');
+      if (!/\.pdf$/i.test(name) || !isPdf(target)) fail(400, `${name} is not a PDF.`);
+      run('INSERT INTO resources (course_id, name, file) VALUES (?,?,?)', id, name, file);
+    } catch (e) {
+      removeFile(file);
+      throw e;
+    }
     send(res, 201, {});
   }],
   ['DELETE', /^\/api\/resources\/(\d+)$/, 'teacher', ({ res, id }) => {
@@ -176,14 +203,15 @@ const routes = [
     const r = get(`SELECT name, file FROM resources r WHERE id = ? AND (? = 'teacher' OR EXISTS
       (SELECT 1 FROM enrollments e WHERE e.course_id = r.course_id AND e.user_id = ?))`, id, user.role, user.id)
       || fail(404, 'File not found.');
-    const data = fs.readFileSync(path.join(UPLOADS, r.file));
+    const source = path.join(UPLOADS, r.file);
+    const { size } = fs.statSync(source);
     res.writeHead(200, {
       'Content-Type': 'application/pdf',
-      'Content-Length': data.length,
+      'Content-Length': size,
       'Content-Disposition': `attachment; filename="resource.pdf"; filename*=UTF-8''${encodeURIComponent(r.name)}`,
       'Cache-Control': 'no-store',
     });
-    res.end(data);
+    pipeline(fs.createReadStream(source), res, () => {}); // an aborted download is not an error
   }],
 
   ['GET', /^\/api\/students$/, 'teacher', ({ res }) =>
@@ -241,5 +269,8 @@ const server = http.createServer(async (req, res) => {
     send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong.' });
   }
 });
+
+// Node's default of 5 minutes would cut off a 100 MB upload on a slow connection.
+server.requestTimeout = 30 * 60 * 1000;
 
 server.listen(PORT, HOST, () => console.log(`Sandhyadeep Courses on http://localhost:${server.address().port}`));

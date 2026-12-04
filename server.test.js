@@ -35,7 +35,15 @@ test('roles, course access, uploads and downloads', async t => {
   assert.equal((await upload('a.pdf', pdf)).status, 201);
   assert.equal((await upload('b.pdf', pdf)).status, 201);
   assert.equal((await upload('fake.pdf', Buffer.from('hello'))).status, 400);
-  assert.equal((await upload('big.pdf', Buffer.alloc(21 * 1024 * 1024))).status, 413);
+  assert.equal((await upload('big.pdf', Buffer.alloc(101 * 1024 * 1024))).status, 413);
+  const full = Buffer.alloc(100 * 1024 * 1024);
+  full.write('%PDF-');
+  assert.equal((await upload('full.pdf', full)).status, 201);
+  const { resources } = await (await call(`/api/courses/${id}`, teacher)).json();
+  const stored = await call(`/api/resources/${resources.at(-1).id}/download`, teacher);
+  assert.ok(full.equals(Buffer.from(await stored.arrayBuffer())));
+  assert.equal(fs.readdirSync(path.join(dir, 'uploads')).length, 3); // rejected uploads leave nothing behind
+  await call(`/api/resources/${resources.at(-1).id}`, teacher, 'DELETE');
   const [a] = (await (await call(`/api/courses/${id}`, teacher)).json()).resources;
   const download = `/api/resources/${a.id}/download`;
 

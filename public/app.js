@@ -142,7 +142,7 @@ async function teacherCourse(id) {
         await render();
         if (failed.length) alert(`Not uploaded:\n${failed.join('\n')}`);
       }, h('div', { className: 'row' },
-        field('Choose PDFs (up to 20 MB each)', { type: 'file', accept: '.pdf,application/pdf', multiple: true }),
+        field('Choose PDFs (up to 100 MB each)', { type: 'file', accept: '.pdf,application/pdf', multiple: true }),
         h('button', {}, 'Upload'))),
       fileList(course.resources, true)),
 
