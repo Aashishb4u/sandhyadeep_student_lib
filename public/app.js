@@ -45,8 +45,13 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const badge = text => h('span', { className: 'badge' }, text);
 const hero = (eyebrow, title, subtitle, stats = []) => h('section', { className: 'hero' },
   h('p', { className: 'eyebrow' }, eyebrow), h('h1', {}, title), subtitle && h('p', {}, subtitle),
-  stats.length > 0 && h('dl', { className: 'stats' }, stats.map(([label, value]) =>
-    h('div', {}, h('dt', {}, label), h('dd', {}, String(value))))));
+  stats.length > 0 && h('dl', { className: 'stats' }, stats.map(([label, value, target]) =>
+    h('div', {}, h('dt', {}, label), h('dd', {}, target ? jumpButton(label, value, target) : String(value))))));
+// Scrolls instead of using a #link, because the hash is already used to route to a course.
+const jumpButton = (label, value, target) => h('button', {
+  type: 'button', className: 'jump', textContent: String(value), ariaLabel: `${label}: ${value}. Go to list`,
+  onclick: () => document.getElementById(target).scrollIntoView({ behavior: 'smooth' }),
+});
 const pdfCount = courses => courses.reduce((n, c) => n + c.resources.length, 0);
 
 // A form that shows its own errors and blocks double submits.
@@ -155,14 +160,14 @@ function studentSection(students) {
   };
   search.oninput = show;
   show();
-  return h('section', { className: 'card' }, h('h2', {}, 'Students'), h('label', {}, 'Search by mobile number', search), results);
+  return h('section', { className: 'card', id: 'students' }, h('h2', {}, 'Students'), h('label', {}, 'Search by mobile number', search), results);
 }
 
 async function teacherHome() {
   const [courses, students] = await Promise.all([api('/api/courses'), api('/api/students')]);
   return [
     hero('Welcome back', 'Teacher Dashboard', 'Manage your courses, resources and student access.',
-      [['Courses', courses.length], ['PDF resources', pdfCount(courses)], ['Students', students.length]]),
+      [['Courses', courses.length, 'courses'], ['PDF resources', pdfCount(courses), 'pdfs'], ['Students', students.length, 'students']]),
     h('section', { className: 'card' }, h('h2', {}, 'Create a course'),
       form(async data => {
         await api('/api/courses', 'POST', Object.fromEntries(data));
@@ -171,12 +176,15 @@ async function teacherHome() {
         field('Course Name', { name: 'name', maxLength: 120 }),
         field('Course Date', { name: 'date', type: 'date' }),
         h('button', {}, 'Create course')))),
-    h('h2', { className: 'section-title' }, 'Courses'),
+    h('h2', { className: 'section-title', id: 'courses' }, 'Courses'),
     courses.length ? h('div', { className: 'grid' }, courses.map(c => h('article', { className: 'card course' },
       h('h3', {}, c.name),
       h('p', { className: 'meta' }, badge(formatDate(c.date)), badge(plural(c.resources.length, 'PDF'))),
       h('a', { className: 'button', href: `#course-${c.id}`, ariaLabel: `Manage ${c.name}` }, 'Manage'),
     ))) : empty('No courses yet. Create the first one above.'),
+    h('section', { className: 'card', id: 'pdfs' }, h('h2', {}, 'PDF resources'),
+      pdfCount(courses) ? courses.filter(c => c.resources.length).map(c =>
+        [h('h3', {}, `${c.name} · ${formatDate(c.date)}`), fileList(c.resources, false)]).flat() : empty('No PDF resources yet.')),
     studentSection(students),
   ];
 }

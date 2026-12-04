@@ -44,6 +44,12 @@ main { max-width: 992px; margin: 0 auto; padding: 1.75rem 1rem 3.5rem; }
 .stats div { display: flex; flex-direction: column-reverse; flex: 0 1 160px; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: .75rem 1rem; box-shadow: var(--shadow-sm); }
 .stats dd { margin: 0; font-family: Lora, Georgia, serif; font-size: 1.6rem; font-weight: 700; color: var(--heading); line-height: 1.2; }
 .stats dt { font-size: .85rem; font-weight: 600; }
+.stats div:has(.jump) { position: relative; }
+.stats div:has(.jump):hover { border-color: var(--primary); }
+.stats .jump { all: unset; cursor: pointer; color: var(--primary); text-decoration: underline; }
+.jump::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
+.stats .jump:focus-visible::after { outline: 3px solid var(--nav); }
+#courses, #pdfs, #students { scroll-margin-top: 84px; }
 
 .section-title { margin: 2rem 0 1rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 1.25rem; margin-bottom: 1.5rem; }
