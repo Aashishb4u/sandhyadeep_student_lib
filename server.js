@@ -104,9 +104,9 @@ function isPdf(file) {
   fs.closeSync(fd);
   return head.toString() === '%PDF-';
 }
-async function readJson(req) {
+async function readJson(req, limit = 10_000) {
   try {
-    const body = JSON.parse(await readBody(req, 10_000));
+    const body = JSON.parse(await readBody(req, limit));
     if (body && typeof body === 'object') return body;
   } catch (e) { if (e instanceof HttpError) throw e; }
   fail(400, 'Invalid request.');
@@ -116,6 +116,23 @@ function text(value, label) {
   if (!v || v.length > 120) fail(400, `${label} is required (max 120 characters).`);
   return v;
 }
+
+// Applies to new or changed student usernames only; older ones (e.g. names) stay valid.
+const isMobile = v => /^\d{10}$/.test(v);
+const usernameTaken = (username, exceptId = 0) => get('SELECT 1 FROM users WHERE username = ? AND id <> ?', username, exceptId);
+function newStudent(body) {
+  const name = text(body.name, 'Student name');
+  const username = text(body.username, 'Username');
+  const password = String(body.password || '');
+  if (!isMobile(username)) fail(400, 'Username must be a 10 digit mobile number.');
+  if (password.length < 8) fail(400, 'Password needs at least 8 characters.');
+  if (usernameTaken(username)) fail(409, 'Username already taken.');
+  return Number(addUser(name, username, password, 'student').lastInsertRowid);
+}
+const enroll = (courseId, userId) => run('INSERT OR IGNORE INTO enrollments (course_id, user_id) VALUES (?,?)', courseId, userId);
+const student = id => get("SELECT id, username FROM users WHERE id = ? AND role = 'student'", id) || fail(404, 'Student not found.');
+// Needed on delete too: SQLite can reuse a deleted id, which an old session would then point at.
+const signOut = userId => sessions.forEach((s, sid) => { if (s.userId === userId) sessions.delete(sid); });
 
 const resourcesOf = courseId => all('SELECT id, name FROM resources WHERE course_id = ? ORDER BY id', courseId);
 const course = id => get('SELECT * FROM courses WHERE id = ?', id) || fail(404, 'Course not found.');
@@ -215,24 +232,66 @@ const routes = [
   }],
 
   ['GET', /^\/api\/students$/, 'teacher', ({ res }) =>
-    send(res, 200, all("SELECT id, name, username FROM users WHERE role = 'student' ORDER BY name"))],
+    send(res, 200, all("SELECT id, name, username FROM users WHERE role = 'student' ORDER BY name").map(s => ({
+      ...s,
+      courses: all(`SELECT c.id, c.name, c.date FROM courses c JOIN enrollments e ON e.course_id = c.id
+                    WHERE e.user_id = ? ORDER BY c.date DESC, c.id DESC`, s.id),
+    })))],
+  // A blank password keeps the current one.
+  ['PATCH', /^\/api\/students\/(\d+)$/, 'teacher', async ({ req, res, id }) => {
+    const body = await readJson(req);
+    const current = student(id);
+    const name = text(body.name, 'Student name');
+    const username = text(body.username, 'Username');
+    const password = String(body.password || '');
+    if (username !== current.username && !isMobile(username)) fail(400, 'Username must be a 10 digit mobile number.');
+    if (password && password.length < 8) fail(400, 'Password needs at least 8 characters.');
+    if (usernameTaken(username, id)) fail(409, 'Username already taken.');
+    run('UPDATE users SET name = ?, username = ? WHERE id = ?', name, username, id);
+    if (password) {
+      run('UPDATE users SET hash = ? WHERE id = ?', hashPassword(password), id);
+      signOut(id);
+    }
+    send(res, 200, {});
+  }],
+  ['DELETE', /^\/api\/students\/(\d+)$/, 'teacher', ({ res, id }) => {
+    student(id);
+    run('DELETE FROM users WHERE id = ?', id); // enrollments cascade; courses and PDFs stay
+    signOut(id);
+    send(res, 200, {});
+  }],
   // Adds an existing student ({ studentId }) or creates a new one ({ name, username, password }).
   ['POST', /^\/api\/courses\/(\d+)\/students$/, 'teacher', async ({ req, res, id }) => {
     const body = await readJson(req);
     course(id);
-    let studentId = Number(body.studentId);
-    if (body.studentId === undefined) {
-      const name = text(body.name, 'Student name');
-      const username = text(body.username, 'Username');
-      const password = String(body.password || '');
-      if (password.length < 8) fail(400, 'Password needs at least 8 characters.');
-      if (get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, 'Username already taken.');
-      studentId = Number(addUser(name, username, password, 'student').lastInsertRowid);
-    } else if (!get("SELECT 1 FROM users WHERE id = ? AND role = 'student'", studentId)) {
-      fail(404, 'Student not found.');
-    }
-    run('INSERT OR IGNORE INTO enrollments (course_id, user_id) VALUES (?,?)', id, studentId);
+    const studentId = body.studentId === undefined ? newStudent(body) : student(Number(body.studentId)).id;
+    enroll(id, studentId);
     send(res, 201, {});
+  }],
+  // One "name, mobile, password" per line; commas after the second belong to the password.
+  // Responses must never echo a password, so a line is reported by number and (valid) mobile only.
+  ['POST', /^\/api\/courses\/(\d+)\/students\/bulk$/, 'teacher', async ({ req, res, id }) => {
+    const body = await readJson(req, 100_000);
+    course(id);
+    const lines = String(body.lines || '').split('\n').map((value, i) => ({ value: value.trim(), line: i + 1 })).filter(l => l.value);
+    if (!lines.length) fail(400, 'Paste at least one line.');
+    // shortcut: password hashing blocks the process, so the batch is capped; hash asynchronously if bigger batches are needed.
+    if (lines.length > 200) fail(400, 'Add at most 200 students at a time.');
+    let added = 0;
+    const skipped = [];
+    for (const { value, line } of lines) {
+      const [name, username = '', ...rest] = value.split(',');
+      const mobile = username.trim();
+      try {
+        if (!rest.length) fail(400, 'Use: name, mobile number, password.');
+        enroll(id, newStudent({ name, username: mobile, password: rest.join(',').trim() }));
+        added++;
+      } catch (e) {
+        if (!(e instanceof HttpError)) throw e;
+        skipped.push({ line, username: rest.length && isMobile(mobile) ? mobile : null, reason: e.message });
+      }
+    }
+    send(res, 200, { added, skipped });
   }],
   ['DELETE', /^\/api\/courses\/(\d+)\/students\/(\d+)$/, 'teacher', ({ res, id, id2 }) => {
     run('DELETE FROM enrollments WHERE course_id = ? AND user_id = ?', id, id2);
